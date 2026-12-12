@@ -9,11 +9,13 @@
    ```
    prize_pool_usdc (token balance)
    == jackpot_balance + reserve_balance + fixed_prize_balance
-      + unclaimed committed prizes
+      + Σ_draw (total_committed − total_paid − total_reclaimed)
    ```
    where `unclaimed committed prizes` tracks what was promised at
-   finalization but not yet paid out (`total_prizes_committed −
-   total_prizes_paid`, adjusted for reclaims).
+   finalization but not yet paid out. Each `DrawResult` now records
+   `total_paid` alongside `total_committed`/`total_reclaimed`; the
+   per-draw invariant `total_paid + total_reclaimed ≤ total_committed`
+   is enforced on every claim (see `DrawResult::get_remaining_committed`).
 
    **Post-audit accounting model (v3.1):** the committed liability for each
    draw (base prizes + pre-funded streak bonus) is deducted from the
@@ -84,6 +86,42 @@
     and is only cleared by `resolve_challenge`/`release_challenge`, which
     settle the bond accounting symmetrically (refund, refund + reward, or
     slash). No other instruction may modify the flag.
+
+14. **Randomness Provenance**: `commit_randomness` and `execute_draw` accept a
+    randomness account only when its owner is the Switchboard On-Demand
+    program (mainnet or devnet) **and** `RandomnessAccountData.queue` equals
+    `LotteryState.switchboard_queue`. Parsing a look-alike account is not
+    sufficient. Quick Pick enforces the same checks against the main lottery's
+    configured queue.
+
+15. **No Cancel After Reveal**: `cancel_draw` requires
+    `RandomnessAccountData.reveal_slot == 0`. Once the oracle has revealed the
+    value, the authority cannot cancel and retry an unfavourable draw.
+
+16. **Per-Draw Payout Cap**: for every finalized draw,
+    `total_paid + total_reclaimed ≤ total_committed`. A claim that would
+    exceed the remaining committed liability fails with
+    `PrizeLiabilityExceeded`; it cannot drain funds booked for another draw
+    or the re-seeded jackpot.
+
+17. **Bounded Economic Parameters**: `ticket_price` ∈ [$0.10, $100],
+    `seed_amount` ∈ [$50k, $2M], `hard_cap ≤ $10M` and
+    `hard_cap ≤ 10 × seed_amount`. These bounds are checked by `initialize`
+    and by both phases of the config timelock.
+
+18. **Quick Pick Authority Snapshot**: Quick Pick `initialize` verifies the
+    main program ID against `MAIN_LOTTERY_PROGRAM_ID`, the main state owner
+    and canonical `["lottery"]` PDA, then copies `authority` and
+    `switchboard_queue` into `QuickPickState`. Every privileged Quick Pick
+    instruction enforces `has_one = authority` against that snapshot. Quick
+    Pick never deserializes the main state through a Quick Pick-owned
+    `Account<T>`.
+
+19. **Role Separation**: `keeper` may only commit/execute draws;
+    `treasury` may only withdraw house fees; `guardian` may only pause. All
+    three default to the authority at initialization and can be changed only
+    by the authority via `set_roles`. On authority transfer, roles still
+    pointing at the old authority are migrated to the new authority.
 
 ## Parameter Invariants
 

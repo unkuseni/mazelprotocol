@@ -463,6 +463,41 @@ async function deploy() {
   }
 
   // ========================================================================
+  // STEP 2.5 — Optional role separation
+  // ========================================================================
+  // Keeper = hot draw-bot key; treasury = fee recipient; guardian = pause-only.
+  // If none are provided, roles stay at the authority (existing behaviour).
+  const keeperEnv = env("KEEPER_PUBKEY");
+  const treasuryEnv = env("TREASURY_PUBKEY");
+  const guardianEnv = env("GUARDIAN_PUBKEY");
+  if (keeperEnv || treasuryEnv || guardianEnv) {
+    hr("Step 2.5: Set keeper/treasury/guardian roles");
+    const keeper = keeperEnv ? new PublicKey(keeperEnv) : authority.publicKey;
+    const treasury = treasuryEnv
+      ? new PublicKey(treasuryEnv)
+      : authority.publicKey;
+    const guardian = guardianEnv
+      ? new PublicKey(guardianEnv)
+      : authority.publicKey;
+
+    const tx = await mainProgram.methods
+      .setRoles(keeper, treasury, guardian)
+      .accounts({
+        authority: authority.publicKey,
+        lotteryState: mainPDAs.lotteryState,
+      })
+      .rpc();
+    console.log(`  ✅ Roles set. tx: ${tx}`);
+    console.log(`    keeper:   ${keeper.toBase58()}`);
+    console.log(`    treasury: ${treasury.toBase58()}`);
+    console.log(`    guardian: ${guardian.toBase58()}`);
+  } else {
+    console.log(
+      "  ⏭  Roles unchanged (KEEPER_PUBKEY / TREASURY_PUBKEY / GUARDIAN_PUBKEY unset).",
+    );
+  }
+
+  // ========================================================================
   // STEP 3 — Initialize Quick Pick
   // ========================================================================
   if (!envBool("SKIP_QP_INIT")) {
@@ -482,7 +517,8 @@ async function deploy() {
         .initialize({ firstDrawTimestamp: null })
         .accounts({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
+          mainLotteryProgram: mainProgramId,
+          mainLotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
           usdcMint,
           prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -528,7 +564,6 @@ async function deploy() {
         .fundSeed()
         .accounts({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
           authorityUsdc: authorityAta.address,
           prizePoolUsdc: qpPDAs.prizePoolUsdc,

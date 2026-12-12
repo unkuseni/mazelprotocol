@@ -17,7 +17,7 @@ use crate::events::{
     QuickPickDrawCancelled, QuickPickDrawForceFinalized, QuickPickFeeTierChanged,
     QuickPickHouseFeesWithdrawn,
 };
-use crate::state::{DrawTransition, LotteryState, QuickPickDrawResult, QuickPickState};
+use crate::state::{DrawTransition, QuickPickDrawResult, QuickPickState};
 
 // ============================================================================
 // UPDATE CONFIG INSTRUCTION
@@ -123,24 +123,15 @@ impl UpdateQuickPickConfigParams {
 /// Accounts required for updating Quick Pick configuration
 #[derive(Accounts)]
 pub struct UpdateQuickPickConfig<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
         bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized,
         // Can only update config when paused or no draw in progress
         constraint = quick_pick_state.is_paused || !quick_pick_state.is_draw_in_progress @ QuickPickError::InvalidDrawState
     )]
@@ -413,23 +404,14 @@ pub fn handler_cancel_quick_pick_config(ctx: Context<UpdateQuickPickConfig>) -> 
 /// Accounts required for withdrawing house fees
 #[derive(Accounts)]
 pub struct WithdrawQuickPickHouseFees<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account (for PDA signing)
     #[account(
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 
@@ -661,24 +643,15 @@ pub fn handler_advance_draw(ctx: Context<AdvanceQuickPickDraw>) -> Result<()> {
 /// Accounts required for cancelling a Quick Pick draw
 #[derive(Accounts)]
 pub struct CancelQuickPickDraw<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 }
@@ -740,24 +713,15 @@ pub fn handler_cancel_draw(ctx: Context<CancelQuickPickDraw>, reason: String) ->
 /// Accounts required for force finalizing a Quick Pick draw
 #[derive(Accounts)]
 pub struct ForceFinalizequickPickDraw<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 
@@ -860,24 +824,15 @@ pub enum QuickPickFundSource {
 /// Accounts required for emergency fund transfer
 #[derive(Accounts)]
 pub struct EmergencyQuickPickFundTransfer<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
         bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized,
         // Must be paused for emergency transfers
         constraint = quick_pick_state.is_paused @ QuickPickError::InvalidDrawState
     )]
@@ -1126,24 +1081,15 @@ pub fn handler_emergency_fund_transfer(
 /// Accounts required for adding reserve funds
 #[derive(Accounts)]
 pub struct AddQuickPickReserveFunds<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 
@@ -1224,24 +1170,15 @@ pub fn handler_add_reserve_funds(
 /// (and matching accounting) from insurance → prize pool so claims succeed.
 #[derive(Accounts)]
 pub struct SweepQuickPickInsurance<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 

@@ -101,8 +101,10 @@ pub struct Initialize<'info> {
 impl<'info> Initialize<'info> {
     /// Validate the initialization parameters
     pub fn validate(&self, params: &InitializeParams) -> Result<()> {
-        // Validate ticket price
-        require!(params.ticket_price > 0, LottoError::InvalidTicketPrice);
+        // Validate ticket price. The lower/upper bounds keep the prize table
+        // and the fixed-prize allocations economically meaningful.
+        require!(params.ticket_price >= MIN_TICKET_PRICE, LottoError::InvalidTicketPrice);
+        require!(params.ticket_price <= MAX_TICKET_PRICE, LottoError::InvalidTicketPrice);
 
         // Validate house fee (max 50%)
         require!(params.house_fee_bps <= 5000, LottoError::InvalidHouseFee);
@@ -118,14 +120,30 @@ impl<'info> Initialize<'info> {
             LottoError::InvalidJackpotCap
         );
 
-        // Validate seed amount (should be less than soft cap)
-        require!(params.seed_amount > 0, LottoError::InvalidSeedAmount);
+        // Validate seed amount (must be within bounds and below the soft cap)
+        require!(params.seed_amount >= MIN_SEED_AMOUNT, LottoError::InvalidSeedAmount);
+        require!(params.seed_amount <= MAX_SEED_AMOUNT, LottoError::InvalidSeedAmount);
         require!(params.seed_amount < params.soft_cap, LottoError::InvalidSeedAmount);
 
-        // Validate seed amount meets absolute minimum requirement ($50,000)
-        // This ensures the lottery starts with sufficient funding
-        let absolute_minimum_seed = 50_000_000_000; // $50,000 in USDC lamports
-        require!(params.seed_amount >= absolute_minimum_seed, LottoError::InvalidSeedAmount);
+        // Bound the hard cap both absolutely and relative to the seed. Without
+        // this, a config change could inflate `hard_cap` (which historically
+        // set the emergency-transfer ceiling) to an arbitrary value.
+        require!(params.hard_cap <= MAX_HARD_CAP, LottoError::InvalidCapConfig);
+        require!(
+            params.hard_cap <= params.seed_amount.saturating_mul(MAX_HARD_CAP_SEED_MULTIPLE),
+            LottoError::InvalidCapConfig
+        );
+
+        // Final cross-field check (ticket price, seed, caps ordering).
+        require!(
+            validate_economic_params(
+                params.ticket_price,
+                params.seed_amount,
+                params.soft_cap,
+                params.hard_cap,
+            ),
+            LottoError::InvalidConfig
+        );
 
         // Validate draw interval (minimum 1 hour, maximum 7 days)
         require!(
@@ -169,6 +187,12 @@ pub fn handler(ctx: Context<Initialize>, params: InitializeParams) -> Result<()>
     // CRITICAL FIX: jackpot_balance starts at 0, not seed_amount
     // The fund_seed instruction must be called to deposit actual USDC
     lottery_state.authority = ctx.accounts.authority.key();
+
+    // Role separation defaults: all roles point at the authority until the
+    // operator opts in via `set_roles`. This preserves existing behaviour.
+    lottery_state.keeper = ctx.accounts.authority.key();
+    lottery_state.treasury = ctx.accounts.authority.key();
+    lottery_state.guardian = ctx.accounts.authority.key();
 
     // H3: Multi-sig enforcement at deploy time.
     // PDAs (used by Squads, etc.) are NOT on the ed25519 curve.

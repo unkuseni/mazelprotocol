@@ -22,10 +22,7 @@ use mazelprotocol::state::LotteryState;
 use quickpick::state::QuickPickState;
 use solana_client::rpc_client::RpcClient;
 
-use crate::config::{
-    BotConfig, MAIN_FINALIZATION_DELAY, MAIN_TICKET_SALE_CUTOFF, QP_FINALIZATION_DELAY,
-    QP_TICKET_SALE_CUTOFF,
-};
+use crate::config::{BotConfig, MAIN_FINALIZATION_DELAY, QP_FINALIZATION_DELAY};
 use crate::error::{BotError, Result};
 use crate::indexer;
 use crate::store::{DrawPhase, PersistedDrawState, Store};
@@ -104,15 +101,18 @@ pub async fn run_main_lifecycle(
         return Ok(DrawResult { phase: DrawPhase::Idle, draw_id, winning_numbers: None });
     }
 
-    // SECURITY (review C5): only attempt a commit inside the sale-cutoff
-    // window. Outside it the on-chain commit would fail with DrawNotReady,
-    // spamming failure notifications for ~23h/day on a daily lottery.
+    // Wait until the scheduled draw time. The on-chain program accepts a
+    // commit from one hour before `next_draw_timestamp`, but committing at
+    // the start of that window makes the draw happen ~1h early and, because
+    // finalize schedules the next draw from "now", the daily time drifts
+    // earlier every cycle. Committing at the scheduled timestamp keeps the
+    // advertised cadence stable.
     let now = chrono::Utc::now().timestamp();
-    if now < lottery_state.next_draw_timestamp.saturating_sub(MAIN_TICKET_SALE_CUTOFF) {
+    if now < lottery_state.next_draw_timestamp {
         tracing::debug!(
             draw_id,
             next_draw = lottery_state.next_draw_timestamp,
-            "[main] Idle — draw not yet within commit window"
+            "[main] Idle — draw not yet scheduled"
         );
         return Ok(DrawResult { phase: DrawPhase::Idle, draw_id, winning_numbers: None });
     }
@@ -249,13 +249,15 @@ pub async fn run_qp_lifecycle(
         return Ok(DrawResult { phase: DrawPhase::Idle, draw_id, winning_numbers: None });
     }
 
-    // SECURITY (review C5): same commit-window gating as the main lottery.
+    // Quick Pick's on-chain commit requires `now >= next_draw_timestamp`.
+    // The old code tried five minutes early (the sale cutoff), producing a
+    // guaranteed failed poll and Telegram error on every draw.
     let now = chrono::Utc::now().timestamp();
-    if now < qp_state.next_draw_timestamp.saturating_sub(QP_TICKET_SALE_CUTOFF) {
+    if now < qp_state.next_draw_timestamp {
         tracing::debug!(
             draw_id,
             next_draw = qp_state.next_draw_timestamp,
-            "[quickpick] Idle — draw not yet within commit window"
+            "[quickpick] Idle — draw not yet scheduled"
         );
         return Ok(DrawResult { phase: DrawPhase::Idle, draw_id, winning_numbers: None });
     }

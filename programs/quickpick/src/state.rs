@@ -100,6 +100,20 @@ pub struct QuickPickState {
     /// Is the lottery funded (seed amount deposited)
     pub is_funded: bool,
 
+    /// Main lottery authority, snapshotted at initialization.
+    ///
+    /// Quick Pick must not deserialize the main program's `LotteryState`
+    /// through a Quick Pick-owned `#[account]` type: Anchor's owner check
+    /// rejects an account owned by the main program. The authority is copied
+    /// once during `initialize` (with an explicit owner/PDA check) and every
+    /// privileged instruction uses `has_one = authority` against this field.
+    pub authority: Pubkey,
+
+    /// Switchboard randomness queue, snapshotted from the main lottery at
+    /// initialization. Used to validate that committed randomness belongs to
+    /// the configured queue without reading the main program's account.
+    pub switchboard_queue: Pubkey,
+
     /// PDA bump seed
     pub bump: u8,
 
@@ -173,6 +187,8 @@ impl QuickPickState {
         1 +    // is_rolldown_pending
         1 +    // is_paused
         1 +    // is_funded
+        32 +   // authority
+        32 +   // switchboard_queue
         1 +    // bump
         8 +    // config_timelock_end (H-2)
         32 +   // pending_config_hash (H-2)

@@ -152,10 +152,11 @@ fn build_create_randomness_account_ix(
 fn build_lottery_commit_ix(config: &BotConfig, randomness: Pubkey, is_qp: bool) -> Instruction {
     let (lottery_state, _) = config.main_lottery_state_pda();
     let accounts = if is_qp {
+        // Quick Pick stores its own authority and Switchboard queue at
+        // initialization; it no longer takes the main lottery state account.
         let (qp_state, _) = config.qp_state_pda();
         vec![
             meta(config.authority.pubkey(), true, false),
-            meta(lottery_state, false, false),
             meta(qp_state, false, true),
             meta(randomness, false, false),
         ]

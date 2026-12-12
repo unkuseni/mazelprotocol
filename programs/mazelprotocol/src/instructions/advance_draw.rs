@@ -4,8 +4,9 @@
 //! a draw when the sale target ticket count is reached.
 //!
 //! # Three Scenarios:
-//! 1. **Timeout recovery** (draw in progress): Skip a stuck draw that the bot
-//!    committed but failed to finalize. Requires DRAW_ADVANCEMENT_TIMEOUT.
+//! 1. **Timeout recovery** (draw in progress): Reset a stuck draw in place so
+//!    the same draw id can be retried; tickets are preserved. Requires
+//!    DRAW_ADVANCEMENT_TIMEOUT.
 //! 2. **Sale target acceleration** (draw NOT in progress): When enough tickets
 //!    are sold, pull the next draw forward to now so the bot commits immediately.
 //! 3. **Acceleration timeout** (Mode 2 failed): If sale target was hit and the
@@ -60,24 +61,33 @@ pub fn handler(ctx: Context<AdvanceDraw>) -> Result<()> {
     if draw_in_progress {
         require!(!lottery_state.is_awaiting_finalization, LottoError::DrawNotInProgress);
 
-        // SECURITY (post-audit fix): a draw in progress can ONLY be skipped on
+        // SECURITY (post-audit fix): a draw in progress can ONLY be reset on
         // timeout. Previously `target_hit` also allowed advancement here, which
         // let anyone void a committed-but-not-yet-executed draw during the
         // ~4-second commit→execute window when the sale target was enabled.
         let can_advance = timeout_elapsed && min_interval_elapsed;
         require!(can_advance, LottoError::DrawAdvancementNotReady);
 
-        msg!("⚠️  Draw advancement triggered by timeout");
+        msg!("⚠️  Draw timeout recovery triggered");
 
-        lottery_state.reset_draw_state(true);
-        lottery_state.current_draw_id =
-            lottery_state.current_draw_id.checked_add(1).ok_or(LottoError::Overflow)?;
-        lottery_state.next_draw_timestamp = clock
-            .unix_timestamp
-            .checked_add(lottery_state.draw_interval)
-            .ok_or(LottoError::Overflow)?;
+        // SECURITY (P0): preserve the tickets and the draw id. The previous
+        // behaviour reset the ticket counter and incremented the draw id,
+        // permanently orphaning every ticket sold for the draw (no DrawResult
+        // ever exists for the old id, so those tickets can never claim and
+        // there is no refund instruction). Resetting in place lets the same
+        // draw be retried with all of its tickets intact.
+        lottery_state.reset_draw_state(false);
 
-        msg!("  Draw advanced to ID: {}", lottery_state.current_draw_id);
+        // Make the draw immediately eligible for a retry. Sales are already
+        // closed for this draw (the commit window began before the timeout).
+        lottery_state.next_draw_timestamp = clock.unix_timestamp;
+
+        msg!(
+            "  Draw {} retained; tickets preserved: {}",
+            lottery_state.current_draw_id,
+            lottery_state.current_draw_tickets
+        );
+        msg!("  Draw is immediately eligible for a retry");
         return Ok(());
     }
 

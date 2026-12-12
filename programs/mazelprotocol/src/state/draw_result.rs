@@ -54,6 +54,13 @@ pub struct DrawResult {
     /// `total_reclaimed <= total_committed` is enforced on every reclaim.
     pub total_reclaimed: u64,
 
+    /// Total USDC prizes actually paid out for this draw so far.
+    /// Incremented by every successful prize claim. Enforces the invariant
+    /// `total_paid + total_reclaimed <= total_committed`, so claims on a draw
+    /// can never consume funds that were booked for another draw or for the
+    /// re-seeded jackpot.
+    pub total_paid: u64,
+
     /// Pre-funded streak bonus pool for this draw (in USDC lamports).
     /// Computed at finalization as a fraction of the committed prizes, capped
     /// by the available prize-pool buffer. Guarantees the pool can cover the
@@ -100,10 +107,18 @@ impl DrawResult {
     }
 
     /// Returns the maximum amount that can still be reclaimed from this draw.
-    /// This is `total_committed - total_reclaimed`, i.e. whatever was promised
-    /// at finalization minus what has already been swept back into reserve.
+    /// This is `total_committed - total_paid - total_reclaimed`, i.e. whatever
+    /// was promised at finalization minus what has been paid to winners and
+    /// already swept back into reserve.
     pub fn get_reclaimable_amount(&self) -> u64 {
-        self.total_committed.saturating_sub(self.total_reclaimed)
+        self.total_committed.saturating_sub(self.total_paid).saturating_sub(self.total_reclaimed)
+    }
+
+    /// Returns the USDC prize liability that has not yet been paid out.
+    /// Claims are capped by this value so a single draw can never pay more
+    /// than the amount booked for it at finalization.
+    pub fn get_remaining_committed(&self) -> u64 {
+        self.total_committed.saturating_sub(self.total_paid)
     }
 
     /// Returns the streak bonus still available to be paid for this draw (L-7).
@@ -131,5 +146,24 @@ impl DrawResult {
             .saturating_add(
                 (self.match_2_winners as u64).saturating_mul(self.match_2_prize_per_winner),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anchor_lang::AnchorSerialize;
+
+    /// The hand-computed `DRAW_RESULT_SIZE` must match the Borsh body plus the
+    /// 8-byte Anchor discriminator. This catches a new field being added
+    /// without updating the account-size constant (which would make `init`
+    /// allocate the wrong space).
+    #[test]
+    fn test_draw_result_len_matches_serialized_size() {
+        let result = DrawResult::default();
+        let mut buf = Vec::new();
+        result.serialize(&mut buf).unwrap();
+        assert_eq!(buf.len() + 8, DRAW_RESULT_SIZE);
+        assert_eq!(DrawResult::LEN, DRAW_RESULT_SIZE);
     }
 }

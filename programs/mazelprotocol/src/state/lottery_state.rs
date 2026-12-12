@@ -149,6 +149,25 @@ pub struct LotteryState {
     /// Sale target: advance_draw triggers when current_draw_tickets >= this value
     /// AND MIN_DRAW_INTERVAL has elapsed. 0 = disabled (time-only mode).
     pub sale_target_tickets: u64,
+
+    // ==========================================================================
+    // ROLE SEPARATION (appended to preserve existing account offsets)
+    // ==========================================================================
+    /// Hot key allowed to commit/execute draws in addition to the authority.
+    /// Defaults to the authority at initialization. Operators should set this
+    /// to the draw bot's key so a compromised bot cannot withdraw funds or
+    /// change configuration.
+    pub keeper: Pubkey,
+
+    /// Key allowed to withdraw accumulated house fees in addition to the
+    /// authority. Defaults to the authority. Intended to be a treasury
+    /// multisig, not the draw bot.
+    pub treasury: Pubkey,
+
+    /// Key allowed to pause the lottery in addition to the authority.
+    /// Defaults to the authority. Intended to be a guardian key that can stop
+    /// the protocol but cannot unpause, move funds, or change configuration.
+    pub guardian: Pubkey,
 }
 
 impl LotteryState {

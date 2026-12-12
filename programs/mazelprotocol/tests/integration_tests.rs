@@ -329,6 +329,9 @@ mod test_lottery_state {
             emergency_transfer_window_start: 0,
             max_rolldown_tickets: 0,
             sale_target_tickets: 0,
+            keeper: anchor_lang::prelude::Pubkey::new_unique(),
+            treasury: anchor_lang::prelude::Pubkey::new_unique(),
+            guardian: anchor_lang::prelude::Pubkey::new_unique(),
         }
     }
 
@@ -576,6 +579,7 @@ mod test_draw_result {
             bump: 0,
             total_committed: 0,
             total_reclaimed: 0,
+            total_paid: 0,
             streak_bonus_pool: 0,
             total_streak_bonus_paid: 0,
             challenged: false,
@@ -621,6 +625,18 @@ mod test_draw_result {
         };
 
         assert_eq!(result.get_reclaimable_amount(), 7_000_000_000);
+    }
+
+    #[test]
+    fn test_get_reclaimable_amount_subtracts_paid() {
+        let result = DrawResult {
+            total_committed: 10_000_000_000,
+            total_reclaimed: 1_000_000_000,
+            total_paid: 3_000_000_000,
+            ..create_test_draw_result()
+        };
+
+        assert_eq!(result.get_reclaimable_amount(), 6_000_000_000);
     }
 
     #[test]

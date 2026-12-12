@@ -15,9 +15,7 @@ use anchor_lang::prelude::*;
 use crate::constants::*;
 use crate::errors::QuickPickError;
 use crate::events::QuickPickDrawFinalized;
-use crate::state::{
-    DrawTransition, LotteryState, QuickPickDrawResult, QuickPickState, QuickPickWinnerCounts,
-};
+use crate::state::{DrawTransition, QuickPickDrawResult, QuickPickState, QuickPickWinnerCounts};
 
 /// Parameters for finalizing the Quick Pick draw
 #[derive(AnchorSerialize, AnchorDeserialize, Clone)]
@@ -41,14 +39,6 @@ pub struct FinalizeQuickPickDraw<'info> {
     /// Anyone can finalize (permissionless). Pays for the transaction.
     #[account(mut)]
     pub finalizer: Signer<'info>,
-
-    /// The main lottery state (for reference, not authority check)
-    /// CHECK: Read-only reference to main lottery for cross-program context
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(

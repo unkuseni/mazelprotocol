@@ -1473,6 +1473,62 @@ describe("mazelprotocol", () => {
   // ========================================================================
   // 8. ADD RESERVE FUNDS TESTS
   // ========================================================================
+  describe("Role Separation", () => {
+    it("sets keeper, treasury, and guardian roles", async () => {
+      const keeper = Keypair.generate().publicKey;
+      const treasury = Keypair.generate().publicKey;
+      const guardian = Keypair.generate().publicKey;
+
+      await program.methods
+        .setRoles(keeper, treasury, guardian)
+        .accountsPartial({
+          authority: authority.publicKey,
+          lotteryState: pdas.lotteryState,
+        })
+        .rpc();
+
+      const state = await programAccounts.lotteryState.fetch(
+        pdas.lotteryState,
+      );
+      expect(state.keeper.toString()).to.equal(keeper.toString());
+      expect(state.treasury.toString()).to.equal(treasury.toString());
+      expect(state.guardian.toString()).to.equal(guardian.toString());
+
+      // Restore defaults so later tests are not affected.
+      await program.methods
+        .setRoles(
+          authority.publicKey,
+          authority.publicKey,
+          authority.publicKey,
+        )
+        .accountsPartial({
+          authority: authority.publicKey,
+          lotteryState: pdas.lotteryState,
+        })
+        .rpc();
+    });
+
+    it("fails to set roles from non-authority", async () => {
+      try {
+        await program.methods
+          .setRoles(
+            unauthorizedUser.publicKey,
+            unauthorizedUser.publicKey,
+            unauthorizedUser.publicKey,
+          )
+          .accountsPartial({
+            authority: unauthorizedUser.publicKey,
+            lotteryState: pdas.lotteryState,
+          })
+          .signers([unauthorizedUser])
+          .rpc();
+        expect.fail("Should have thrown — unauthorized");
+      } catch (err: unknown) {
+        expect(err).to.exist;
+      }
+    });
+  });
+
   describe("Add Reserve Funds", () => {
     it("adds reserve funds successfully", async () => {
       const stateBefore = await programAccounts.lotteryState.fetch(

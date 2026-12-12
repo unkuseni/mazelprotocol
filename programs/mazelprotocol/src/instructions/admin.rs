@@ -15,6 +15,7 @@
 
 use anchor_lang::prelude::*;
 use anchor_spl::token::{self, Token, TokenAccount, Transfer};
+use switchboard_on_demand::accounts::RandomnessAccountData;
 
 use crate::constants::*;
 use crate::errors::LottoError;
@@ -22,7 +23,8 @@ use crate::events::{
     ChallengeRecorded, ChallengeReleased, ChallengeResolved, ConfigUpdated, DrawCancelled,
     DrawForceFinalized, EmergencyFundTransferred, EmergencyPause, EmergencyUnpause,
     ExpiredPrizesReclaimed, HouseFeesWithdrawn, InsurancePoolFunded, LpPoolPaused, LpPoolUnpaused,
-    LpRewardBpsProposed, LpRewardBpsUpdated, LpRewardsClaimed, SolvencyCheckPerformed,
+    LpRewardBpsProposed, LpRewardBpsUpdated, LpRewardsClaimed, RolesUpdated,
+    SolvencyCheckPerformed,
 };
 use crate::state::{ChallengeRecord, DrawResult, LotteryState, LpPool, LpPosition, WinnerCounts};
 
@@ -42,7 +44,8 @@ pub struct Pause<'info> {
         mut,
         seeds = [LOTTERY_SEED],
         bump = lottery_state.bump,
-        constraint = lottery_state.authority == authority.key() @ LottoError::Unauthorized,
+        constraint = lottery_state.authority == authority.key()
+            || lottery_state.guardian == authority.key() @ LottoError::Unauthorized,
         constraint = !lottery_state.is_paused @ LottoError::Paused
     )]
     pub lottery_state: Account<'info, LotteryState>,
@@ -178,6 +181,69 @@ pub fn handler_unpause(ctx: Context<Unpause>) -> Result<()> {
         ctx.accounts.insurance_pool_usdc.amount,
         expected_insurance
     );
+
+    Ok(())
+}
+
+// ============================================================================
+// ROLE SEPARATION
+// ============================================================================
+
+/// Accounts required for setting the keeper/treasury/guardian roles
+#[derive(Accounts)]
+pub struct SetRoles<'info> {
+    /// The protocol authority (multisig in production)
+    #[account(mut)]
+    pub authority: Signer<'info>,
+
+    /// The main lottery state account
+    #[account(
+        mut,
+        seeds = [LOTTERY_SEED],
+        bump = lottery_state.bump,
+        constraint = lottery_state.authority == authority.key() @ LottoError::Unauthorized
+    )]
+    pub lottery_state: Account<'info, LotteryState>,
+}
+
+/// Set the keeper, treasury, and guardian roles.
+///
+/// Role separation limits the blast radius of a compromised hot key:
+/// - `keeper` can commit/execute draws but cannot move funds or change config.
+/// - `treasury` can withdraw house fees but cannot draw or reconfigure.
+/// - `guardian` can pause but cannot unpause or move funds.
+///
+/// Only the authority can call this. Roles default to the authority at
+/// initialization, so existing deployments remain functional until the
+/// operator opts in.
+pub fn handler_set_roles(
+    ctx: Context<SetRoles>,
+    keeper: Pubkey,
+    treasury: Pubkey,
+    guardian: Pubkey,
+) -> Result<()> {
+    require!(keeper != Pubkey::default(), LottoError::InvalidAuthority);
+    require!(treasury != Pubkey::default(), LottoError::InvalidAuthority);
+    require!(guardian != Pubkey::default(), LottoError::InvalidAuthority);
+
+    let clock = Clock::get()?;
+    let lottery_state = &mut ctx.accounts.lottery_state;
+    lottery_state.keeper = keeper;
+    lottery_state.treasury = treasury;
+    lottery_state.guardian = guardian;
+
+    emit!(RolesUpdated {
+        authority: ctx.accounts.authority.key(),
+        keeper,
+        treasury,
+        guardian,
+        timestamp: clock.unix_timestamp,
+    });
+
+    msg!("Roles updated:");
+    msg!("  keeper:   {}", keeper);
+    msg!("  treasury: {}", treasury);
+    msg!("  guardian: {}", guardian);
 
     Ok(())
 }
@@ -401,14 +467,32 @@ pub fn handler_propose_config(
     let simulated_hard_cap = params.hard_cap.unwrap_or(lottery_state.hard_cap);
     let simulated_seed_amount = params.seed_amount.unwrap_or(lottery_state.seed_amount);
     let simulated_jackpot_cap = params.jackpot_cap.unwrap_or(lottery_state.jackpot_cap);
+    let simulated_ticket_price = params.ticket_price.unwrap_or(lottery_state.ticket_price);
 
+    require!(simulated_ticket_price >= MIN_TICKET_PRICE, LottoError::InvalidTicketPrice);
+    require!(simulated_ticket_price <= MAX_TICKET_PRICE, LottoError::InvalidTicketPrice);
     require!(simulated_soft_cap > 0, LottoError::InvalidCapConfig);
     require!(simulated_hard_cap > 0, LottoError::InvalidCapConfig);
     require!(simulated_soft_cap < simulated_hard_cap, LottoError::InvalidCapConfig);
-    require!(simulated_seed_amount > 0, LottoError::InvalidSeedAmount);
+    require!(simulated_seed_amount >= MIN_SEED_AMOUNT, LottoError::InvalidSeedAmount);
+    require!(simulated_seed_amount <= MAX_SEED_AMOUNT, LottoError::InvalidSeedAmount);
     require!(simulated_seed_amount < simulated_soft_cap, LottoError::InvalidSeedAmount);
     require!(simulated_jackpot_cap > 0, LottoError::InvalidJackpotCap);
     require!(simulated_jackpot_cap <= simulated_hard_cap, LottoError::InvalidJackpotCap);
+    require!(simulated_hard_cap <= MAX_HARD_CAP, LottoError::InvalidCapConfig);
+    require!(
+        simulated_hard_cap <= simulated_seed_amount.saturating_mul(MAX_HARD_CAP_SEED_MULTIPLE),
+        LottoError::InvalidCapConfig
+    );
+    require!(
+        validate_economic_params(
+            simulated_ticket_price,
+            simulated_seed_amount,
+            simulated_soft_cap,
+            simulated_hard_cap,
+        ),
+        LottoError::InvalidConfig
+    );
 
     // Store the proposal hash and set the timelock
     let config_hash = params.compute_hash();
@@ -655,10 +739,26 @@ pub fn handler_execute_config(
     require!(lottery_state.soft_cap > 0, LottoError::InvalidCapConfig);
     require!(lottery_state.hard_cap > 0, LottoError::InvalidCapConfig);
     require!(lottery_state.soft_cap < lottery_state.hard_cap, LottoError::InvalidCapConfig);
-    require!(lottery_state.seed_amount > 0, LottoError::InvalidSeedAmount);
+    require!(lottery_state.seed_amount >= MIN_SEED_AMOUNT, LottoError::InvalidSeedAmount);
+    require!(lottery_state.seed_amount <= MAX_SEED_AMOUNT, LottoError::InvalidSeedAmount);
     require!(lottery_state.seed_amount < lottery_state.soft_cap, LottoError::InvalidSeedAmount);
     require!(lottery_state.jackpot_cap > 0, LottoError::InvalidJackpotCap);
     require!(lottery_state.jackpot_cap <= lottery_state.hard_cap, LottoError::InvalidJackpotCap);
+    require!(lottery_state.hard_cap <= MAX_HARD_CAP, LottoError::InvalidCapConfig);
+    require!(
+        lottery_state.hard_cap
+            <= lottery_state.seed_amount.saturating_mul(MAX_HARD_CAP_SEED_MULTIPLE),
+        LottoError::InvalidCapConfig
+    );
+    require!(
+        validate_economic_params(
+            lottery_state.ticket_price,
+            lottery_state.seed_amount,
+            lottery_state.soft_cap,
+            lottery_state.hard_cap,
+        ),
+        LottoError::InvalidConfig
+    );
 
     msg!("✅ Configuration EXECUTED after timelock!");
 
@@ -740,7 +840,8 @@ pub struct WithdrawHouseFees<'info> {
         mut,
         seeds = [LOTTERY_SEED],
         bump = lottery_state.bump,
-        constraint = lottery_state.authority == authority.key() @ LottoError::Unauthorized
+        constraint = lottery_state.authority == authority.key()
+            || lottery_state.treasury == authority.key() @ LottoError::Unauthorized
     )]
     pub lottery_state: Account<'info, LotteryState>,
 
@@ -752,12 +853,13 @@ pub struct WithdrawHouseFees<'info> {
     )]
     pub house_fee_usdc: Account<'info, TokenAccount>,
 
-    /// Destination USDC token account for withdrawn fees
-    /// M3 FIX: Constrain destination to be owned by the authority to prevent
-    /// a compromised authority from draining house fees to an arbitrary wallet.
+    /// Destination USDC token account for withdrawn fees.
+    /// The destination must be owned by the signer (authority or treasury),
+    /// so neither role can route fees to an arbitrary third party.
     #[account(
         mut,
-        constraint = destination_usdc.owner == authority.key() @ LottoError::InvalidTokenAccount
+        constraint = destination_usdc.owner == authority.key()
+            || destination_usdc.owner == lottery_state.treasury @ LottoError::InvalidTokenAccount
     )]
     pub destination_usdc: Account<'info, TokenAccount>,
 
@@ -1048,6 +1150,19 @@ pub fn handler_accept_authority(ctx: Context<AcceptAuthority>) -> Result<()> {
     lottery_state.authority = new_authority;
     lottery_state.pending_authority = None;
 
+    // Preserve role separation across an authority rotation: only roles that
+    // still point at the old authority are migrated. Explicitly configured
+    // keeper/treasury/guardian keys are left untouched.
+    if lottery_state.keeper == old_authority {
+        lottery_state.keeper = new_authority;
+    }
+    if lottery_state.treasury == old_authority {
+        lottery_state.treasury = new_authority;
+    }
+    if lottery_state.guardian == old_authority {
+        lottery_state.guardian = new_authority;
+    }
+
     emit!(ConfigUpdated {
         parameter: "authority".to_string(),
         old_value: 0, // Can't fit Pubkey in u64, logged separately
@@ -1126,6 +1241,17 @@ pub struct CancelDraw<'info> {
         constraint = lottery_state.is_draw_in_progress @ LottoError::DrawNotInProgress
     )]
     pub lottery_state: Account<'info, LotteryState>,
+
+    /// The Switchboard randomness account that was committed for this draw.
+    /// Cancelling is only safe while the value is still unrevealed; once the
+    /// oracle has revealed it, the authority knows the outcome and must not be
+    /// able to cancel and retry. The account must also be owned by Switchboard.
+    /// CHECK: key, owner and reveal state are validated in the handler.
+    #[account(
+        constraint = randomness_account_data.key() == lottery_state.current_randomness_account
+            @ LottoError::InvalidRandomnessAccount
+    )]
+    pub randomness_account_data: AccountInfo<'info>,
 }
 
 /// Cancel a stuck draw (timeout recovery)
@@ -1166,6 +1292,18 @@ pub fn handler_cancel_draw(ctx: Context<CancelDraw>) -> Result<()> {
 
     // Verify the draw has timed out
     require!(lottery_state.is_commit_timed_out(clock.unix_timestamp), LottoError::DrawNotReady);
+
+    // SECURITY (P0): never allow a cancel once the oracle has revealed the
+    // value. Otherwise the authority can inspect the outcome, cancel, and
+    // retry until it likes the numbers.
+    require!(
+        is_switchboard_on_demand_program(ctx.accounts.randomness_account_data.owner),
+        LottoError::InvalidRandomnessAccount
+    );
+    let randomness_data =
+        RandomnessAccountData::parse(ctx.accounts.randomness_account_data.data.borrow())
+            .map_err(|_| LottoError::RandomnessParseError)?;
+    require!(randomness_data.reveal_slot == 0, LottoError::RandomnessAlreadyRevealed);
 
     let draw_id = lottery_state.current_draw_id;
     let commit_timestamp = lottery_state.commit_timestamp;
@@ -1306,6 +1444,7 @@ pub fn handler_force_finalize_draw(ctx: Context<ForceFinalizeDraw>, reason: Stri
     // force-finalized draw (total_committed = 0 → reclaimable = 0).
     draw_result.total_committed = 0;
     draw_result.total_reclaimed = 0;
+    draw_result.total_paid = 0;
     // L-7: No streak bonus is pre-funded or payable on a force-finalized draw.
     draw_result.streak_bonus_pool = 0;
     draw_result.total_streak_bonus_paid = 0;
@@ -1493,10 +1632,11 @@ pub struct EmergencyFundTransfer<'info> {
 ///
 /// # Returns
 /// * `Result<()>` - Success or error
-/// Maximum amount that can be transferred from prize pool in a single emergency call.
-/// Set to 10% of hard cap as a safety limit. Larger transfers require multiple calls
-/// with separate authorization, giving monitors time to detect anomalous activity.
-pub const EMERGENCY_TRANSFER_MAX_BPS: u64 = 1000; // 10% of hard cap
+/// Maximum amount that can be transferred from the prize pool in a single
+/// emergency call. Set to 10% of the current prize-pool balance as a safety
+/// limit. Larger transfers require multiple calls with separate authorization,
+/// giving monitors time to detect anomalous activity.
+pub const EMERGENCY_TRANSFER_MAX_BPS: u64 = 1000; // 10% of current pool
 
 pub fn handler_emergency_fund_transfer(
     ctx: Context<EmergencyFundTransfer>,
@@ -1517,24 +1657,25 @@ pub fn handler_emergency_fund_transfer(
     // Reserve and Insurance transfers stay within the protocol (pool-to-pool),
     // but PrizePool transfers go to an external destination and need strict limits.
     if matches!(source, FundSource::PrizePool) {
-        let max_transfer = (ctx.accounts.lottery_state.hard_cap as u128
-            * EMERGENCY_TRANSFER_MAX_BPS as u128
+        // SECURITY (P0): base the emergency caps on the ACTUAL prize-pool
+        // balance, not on the configurable `hard_cap`. Previously a timelocked
+        // `hard_cap` increase also raised the emergency-withdrawal ceiling,
+        // allowing a compromised authority to drain the pool in one call.
+        let prize_pool_snapshot = ctx.accounts.prize_pool_usdc.amount;
+        let max_transfer = (prize_pool_snapshot as u128 * EMERGENCY_TRANSFER_MAX_BPS as u128
             / BPS_DENOMINATOR as u128) as u64;
         require!(amount <= max_transfer, LottoError::InvalidAmount);
         msg!(
-            "  PrizePool emergency transfer cap: {} USDC lamports (10% of hard cap)",
+            "  PrizePool emergency transfer cap: {} USDC lamports (10% of current pool)",
             max_transfer
         );
 
         // SECURITY FIX (Issue #5 continued): Enforce aggregate daily rolling window cap.
-        // Even though each individual call is capped at 10% of hard cap, a compromised
-        // authority could repeatedly call this to drain the pool. This rolling window
-        // limits the total amount that can be transferred within a 24-hour period.
-        //
-        // NOTE: We capture hard_cap before the mutable borrow to avoid conflicting borrows.
-        let hard_cap_snapshot = ctx.accounts.lottery_state.hard_cap;
+        // Even though each individual call is capped at 10% of the current pool, a
+        // compromised authority could repeatedly call this to drain the pool. This
+        // rolling window limits the total amount transferred within a 24-hour period.
         let window_duration = EMERGENCY_TRANSFER_WINDOW_DURATION;
-        let daily_max = (hard_cap_snapshot as u128 * EMERGENCY_TRANSFER_DAILY_CAP_BPS as u128
+        let daily_max = (prize_pool_snapshot as u128 * EMERGENCY_TRANSFER_DAILY_CAP_BPS as u128
             / BPS_DENOMINATOR as u128) as u64;
 
         // Scope the mutable borrow so it's dropped before the next one below.

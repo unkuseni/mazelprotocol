@@ -34,19 +34,17 @@ pub struct InitializeQuickPickParams {
 /// withdraw_house_fees, etc.) have their required token accounts available.
 #[derive(Accounts)]
 pub struct InitializeQuickPick<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        mut,
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the main lottery authority)
+    #[account(mut)]
     pub authority: Signer<'info>,
 
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
+    /// The main lottery program account (owner of the main state).
+    /// CHECK: must be executable; the state owner/PDA is checked in the handler.
+    pub main_lottery_program: AccountInfo<'info>,
+
+    /// The main lottery state, read once to copy the authority and queue.
+    /// CHECK: owner, PDA and Borsh layout are checked in the handler.
+    pub main_lottery_state: AccountInfo<'info>,
 
     /// The Quick Pick state account to be created
     #[account(
@@ -140,7 +138,36 @@ pub fn handler(ctx: Context<InitializeQuickPick>, params: InitializeQuickPickPar
     // Validate USDC mint has 6 decimals
     require!(ctx.accounts.usdc_mint.decimals == 6, QuickPickError::InvalidUsdcMint);
 
+    // SECURITY (P0): Quick Pick used to wrap the main program's LotteryState in
+    // a Quick Pick `#[account]` type. Anchor checks the account owner against
+    // the *defining* crate (Quick Pick), so the real main-owned account would
+    // be rejected at runtime. Read the main state as an AccountInfo instead:
+    // verify the executable program, state owner, canonical PDA, and authority.
+    let main_program = &ctx.accounts.main_lottery_program;
+    require!(main_program.executable, QuickPickError::Unauthorized);
+    // Hardcoded trust anchor: a look-alike program cannot be substituted.
+    require!(main_program.key() == MAIN_LOTTERY_PROGRAM_ID, QuickPickError::Unauthorized);
+    require!(
+        *ctx.accounts.main_lottery_state.owner == main_program.key(),
+        QuickPickError::Unauthorized
+    );
+    let (expected_main_state, _) =
+        Pubkey::find_program_address(&[LOTTERY_SEED], &main_program.key());
+    require!(
+        ctx.accounts.main_lottery_state.key() == expected_main_state,
+        QuickPickError::Unauthorized
+    );
+    let mut main_state_data: &[u8] = &ctx.accounts.main_lottery_state.data.borrow();
+    let main_state = LotteryState::try_deserialize(&mut main_state_data)
+        .map_err(|_| QuickPickError::InvalidConfig)?;
+    require!(ctx.accounts.authority.key() == main_state.authority, QuickPickError::Unauthorized);
+
     let quick_pick_state = &mut ctx.accounts.quick_pick_state;
+
+    // Snapshot the main lottery authority and randomness queue. Every later
+    // privileged instruction checks `has_one = authority` against this field.
+    quick_pick_state.authority = main_state.authority;
+    quick_pick_state.switchboard_queue = main_state.switchboard_queue;
 
     // Set game parameters (5/35 matrix)
     quick_pick_state.current_draw = 1;
@@ -238,25 +265,16 @@ pub fn handler(ctx: Context<InitializeQuickPick>, params: InitializeQuickPickPar
 /// and sets the initial jackpot balance.
 #[derive(Accounts)]
 pub struct FundQuickPickSeed<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        mut,
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
+    #[account(mut)]
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
         bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized,
         constraint = quick_pick_state.is_paused @ QuickPickError::InvalidDrawState,
         constraint = !quick_pick_state.is_funded @ QuickPickError::AlreadyInitialized
     )]
@@ -329,24 +347,15 @@ pub fn handler_fund_seed(ctx: Context<FundQuickPickSeed>) -> Result<()> {
 /// Pause Quick Pick Express
 #[derive(Accounts)]
 pub struct PauseQuickPick<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
-        bump = quick_pick_state.bump
+        bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
 }

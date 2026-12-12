@@ -265,6 +265,21 @@ pub struct ConfigUpdated {
     pub timestamp: i64,
 }
 
+/// Emitted when the keeper/treasury/guardian roles are updated
+#[event]
+pub struct RolesUpdated {
+    /// Authority that made the change
+    pub authority: Pubkey,
+    /// New keeper (draw executor)
+    pub keeper: Pubkey,
+    /// New treasury (fee recipient)
+    pub treasury: Pubkey,
+    /// New guardian (pause-only)
+    pub guardian: Pubkey,
+    /// Timestamp
+    pub timestamp: i64,
+}
+
 /// Emitted when the lottery is paused
 #[event]
 pub struct EmergencyPause {

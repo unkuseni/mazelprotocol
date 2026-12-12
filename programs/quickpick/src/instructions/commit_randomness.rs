@@ -16,29 +16,20 @@ use switchboard_on_demand::accounts::RandomnessAccountData;
 use crate::constants::*;
 use crate::errors::QuickPickError;
 use crate::events::QuickPickRandomnessCommitted;
-use crate::state::{LotteryState, QuickPickState};
+use crate::state::QuickPickState;
 
 /// Accounts required for committing randomness for Quick Pick draw
 #[derive(Accounts)]
 pub struct CommitQuickPickRandomness<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
         bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized,
         constraint = !quick_pick_state.is_paused @ QuickPickError::Paused
     )]
     pub quick_pick_state: Account<'info, QuickPickState>,
@@ -51,10 +42,28 @@ pub struct CommitQuickPickRandomness<'info> {
 impl<'info> CommitQuickPickRandomness<'info> {
     /// Parse and validate the randomness account, returning the seed slot
     pub fn validate_randomness(&self, current_slot: u64) -> Result<u64> {
+        // SECURITY (P0): the account must be owned by Switchboard On-Demand.
+        // Parsing the data alone is not sufficient; a look-alike account could
+        // be owned by an attacker's program.
+        require!(
+            *self.randomness_account_data.owner
+                == switchboard_on_demand::program_id::ON_DEMAND_MAINNET_PID
+                || *self.randomness_account_data.owner
+                    == switchboard_on_demand::program_id::ON_DEMAND_DEVNET_PID,
+            QuickPickError::InvalidRandomnessProof
+        );
+
         // Parse the randomness account data
         let randomness_data =
             RandomnessAccountData::parse(self.randomness_account_data.data.borrow())
                 .map_err(|_| QuickPickError::RandomnessParseError)?;
+
+        // SECURITY (P0): the randomness must belong to the main lottery's
+        // configured queue (Quick Pick uses the main lottery as its authority).
+        require!(
+            randomness_data.queue == self.quick_pick_state.switchboard_queue,
+            QuickPickError::InvalidRandomnessProof
+        );
 
         // SECURITY: Verify the randomness was requested recently
         // The seed_slot should be very recent (within ~10 slots / ~4 seconds).
@@ -66,11 +75,10 @@ impl<'info> CommitQuickPickRandomness<'info> {
             QuickPickError::RandomnessExpired
         );
 
-        // SECURITY: Verify the randomness is NOT yet revealed
-        // If get_value returns Ok, it means randomness is already revealed
-        // We want it to fail here, meaning randomness is still pending
-        let is_revealed = randomness_data.get_value(current_slot).is_ok();
-        require!(!is_revealed, QuickPickError::RandomnessAlreadyRevealed);
+        // SECURITY: Verify the randomness is NOT yet revealed. `reveal_slot`
+        // is zero until the oracle writes the value; this is more reliable
+        // than `get_value`, which only succeeds in the exact reveal slot.
+        require!(randomness_data.reveal_slot == 0, QuickPickError::RandomnessAlreadyRevealed);
 
         Ok(randomness_data.seed_slot)
     }

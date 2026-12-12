@@ -3,6 +3,9 @@
 //! This module contains all the configuration constants for the lottery protocol,
 //! including game parameters, fee tiers, prize structures, and system limits.
 
+use anchor_lang::prelude::Pubkey;
+use switchboard_on_demand::program_id::{ON_DEMAND_DEVNET_PID, ON_DEMAND_MAINNET_PID};
+
 // ============================================================================
 // PROGRAM SEEDS
 // ============================================================================
@@ -128,6 +131,59 @@ pub const HARD_CAP: u64 = 2_250_000_000_000;
 pub const JACKPOT_CAP: u64 = 1_750_000_000_000;
 /// Initial seed amount: $500,000
 pub const SEED_AMOUNT: u64 = 500_000_000_000;
+
+// ============================================================================
+// ECONOMIC PARAMETER BOUNDS
+// ============================================================================
+//
+// These bounds are enforced by both `initialize` and the config timelock.
+// They prevent a misconfigured or compromised authority from deploying an
+// economically broken lottery or from inflating `hard_cap` purely to raise
+// the emergency-transfer ceiling.
+
+/// Minimum ticket price: $0.10 (USDC, 6 decimals)
+pub const MIN_TICKET_PRICE: u64 = 100_000;
+/// Maximum ticket price: $100.00 (USDC, 6 decimals)
+pub const MAX_TICKET_PRICE: u64 = 100_000_000;
+/// Minimum seed amount: $50,000
+pub const MIN_SEED_AMOUNT: u64 = 50_000_000_000;
+/// Maximum seed amount: $2,000,000
+pub const MAX_SEED_AMOUNT: u64 = 2_000_000_000_000;
+/// Absolute maximum hard cap: $10,000,000
+pub const MAX_HARD_CAP: u64 = 10_000_000_000_000;
+/// The hard cap may not exceed this multiple of the seed amount.
+pub const MAX_HARD_CAP_SEED_MULTIPLE: u64 = 10;
+
+/// Validate the main lottery's economic parameters.
+///
+/// Returns `true` only when the ticket price and seed are inside their allowed
+/// ranges, the caps are ordered (`seed < soft < hard`), and the hard cap is
+/// bounded both absolutely and relative to the seed.
+pub fn validate_economic_params(
+    ticket_price: u64,
+    seed_amount: u64,
+    soft_cap: u64,
+    hard_cap: u64,
+) -> bool {
+    ticket_price >= MIN_TICKET_PRICE
+        && ticket_price <= MAX_TICKET_PRICE
+        && seed_amount >= MIN_SEED_AMOUNT
+        && seed_amount <= MAX_SEED_AMOUNT
+        && soft_cap > seed_amount
+        && hard_cap > soft_cap
+        && hard_cap <= MAX_HARD_CAP
+        && hard_cap <= seed_amount.saturating_mul(MAX_HARD_CAP_SEED_MULTIPLE)
+}
+
+/// Returns `true` when `program_id` is either the Switchboard On-Demand
+/// mainnet or devnet program.
+///
+/// Randomness accounts must be owned by one of these programs; this is the
+/// check that stops a malicious authority from passing a look-alike account
+/// with attacker-chosen bytes.
+pub fn is_switchboard_on_demand_program(program_id: &Pubkey) -> bool {
+    *program_id == ON_DEMAND_MAINNET_PID || *program_id == ON_DEMAND_DEVNET_PID
+}
 
 // ============================================================================
 // PRIZE ALLOCATION (Basis Points - 10000 = 100%)
@@ -300,6 +356,9 @@ pub const LOTTERY_STATE_SIZE: usize = 8 + // discriminator
     8 +  // emergency_transfer_window_start (window start timestamp)
     8 +  // max_rolldown_tickets (circuit breaker for extreme volume events)
     8 +  // sale_target_tickets (0 = disabled, triggers advance_draw when reached)
+    32 + // keeper (role separation; appended to preserve existing offsets)
+    32 + // treasury (role separation)
+    32 + // guardian (role separation)
     0; // no padding remaining
 
 /// Minimum timelock delay for config changes: 24 hours (in seconds)
@@ -373,6 +432,7 @@ pub const DRAW_RESULT_SIZE: usize = 8 + // discriminator
     1 +  // is_explicitly_finalized
     8 +  // total_committed (Fix #3: per-draw reclaim accounting)
     8 +  // total_reclaimed (Fix #3: per-draw reclaim accounting)
+    8 +  // total_paid (per-draw paid liability)
     8 +  // streak_bonus_pool (L-7: pre-funded streak bonus liability)
     8 +  // total_streak_bonus_paid (L-7: streak bonus actually paid out)
     1 +  // challenged (bonded dispute freeze on this draw's claims)
@@ -431,9 +491,9 @@ pub const SYNDICATE_MEMBER_SIZE: usize = 32 + // wallet
     8; // unclaimed_prize (snapshot-based distribution to prevent race condition)
 
 /// Maximum aggregate emergency transfer amount per 24-hour rolling window.
-/// Set to 20% of hard cap. This prevents a compromised authority from
-/// draining the prize pool through repeated small emergency transfers.
-pub const EMERGENCY_TRANSFER_DAILY_CAP_BPS: u64 = 2000; // 20% of hard cap per 24h window
+/// Set to 20% of the current prize-pool balance. This prevents a compromised
+/// authority from draining the prize pool through repeated small transfers.
+pub const EMERGENCY_TRANSFER_DAILY_CAP_BPS: u64 = 2000; // 20% of current pool per 24h
 
 /// Duration of the emergency transfer rolling window in seconds (24 hours).
 pub const EMERGENCY_TRANSFER_WINDOW_DURATION: i64 = 86400;
@@ -474,6 +534,8 @@ pub const QUICK_PICK_STATE_SIZE: usize = 8 + // discriminator
     1 +  // is_rolldown_pending
     1 +  // is_paused
     1 +  // is_funded
+    32 + // authority (QP snapshots the main authority at initialization)
+    32 + // switchboard_queue (QP snapshots the main queue at initialization)
     1 +  // bump
     8 +  // config_timelock_end (H-2 fix)
     32 + // pending_config_hash (H-2 fix)
@@ -746,6 +808,46 @@ mod tests {
         // At midpoint between soft and hard cap, probability should be 50%
         let midpoint = SOFT_CAP + (HARD_CAP - SOFT_CAP) / 2;
         assert_eq!(calculate_rolldown_probability_bps(midpoint, SOFT_CAP, HARD_CAP), 5000);
+    }
+
+    #[test]
+    fn test_validate_economic_params_accepts_defaults() {
+        assert!(validate_economic_params(TICKET_PRICE, SEED_AMOUNT, SOFT_CAP, HARD_CAP));
+    }
+
+    #[test]
+    fn test_validate_economic_params_rejects_bad_values() {
+        // Ticket price bounds
+        assert!(!validate_economic_params(MIN_TICKET_PRICE - 1, SEED_AMOUNT, SOFT_CAP, HARD_CAP));
+        assert!(!validate_economic_params(MAX_TICKET_PRICE + 1, SEED_AMOUNT, SOFT_CAP, HARD_CAP));
+
+        // Seed bounds
+        assert!(!validate_economic_params(TICKET_PRICE, MIN_SEED_AMOUNT - 1, SOFT_CAP, HARD_CAP));
+        assert!(!validate_economic_params(
+            TICKET_PRICE,
+            MAX_SEED_AMOUNT + 1,
+            MAX_SEED_AMOUNT + 2,
+            MAX_SEED_AMOUNT + 3
+        ));
+
+        // Cap ordering
+        assert!(!validate_economic_params(TICKET_PRICE, SEED_AMOUNT, SEED_AMOUNT, HARD_CAP));
+        assert!(!validate_economic_params(TICKET_PRICE, SEED_AMOUNT, SOFT_CAP, SOFT_CAP));
+
+        // Hard-cap absolute bound
+        assert!(!validate_economic_params(
+            TICKET_PRICE,
+            SEED_AMOUNT,
+            MAX_HARD_CAP + 1,
+            MAX_HARD_CAP + 2
+        ));
+    }
+
+    #[test]
+    fn test_switchboard_program_id_allowlist() {
+        assert!(is_switchboard_on_demand_program(&ON_DEMAND_MAINNET_PID));
+        assert!(is_switchboard_on_demand_program(&ON_DEMAND_DEVNET_PID));
+        assert!(!is_switchboard_on_demand_program(&Pubkey::new_from_array([9u8; 32])));
     }
 
     /// The configured state caps must drive the probability — not the module

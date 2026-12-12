@@ -351,7 +351,8 @@ describe("quickpick", () => {
         .initialize({ firstDrawTimestamp: null })
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
+          mainLotteryProgram: mainProgramId,
+          mainLotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
           usdcMint,
           prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -366,8 +367,17 @@ describe("quickpick", () => {
       const state = await qpProgramAccounts.quickPickState.fetch(
         qpPDAs.quickPickState,
       );
+      const mainState = await mainProgram.account.lotteryState.fetch(
+        mainPDAs.lotteryState,
+      );
 
       expect(state.currentDraw.toNumber()).to.equal(1);
+      expect(state.authority.toString()).to.equal(
+        authority.publicKey.toString(),
+      );
+      expect(state.switchboardQueue.toString()).to.equal(
+        mainState.switchboardQueue.toString(),
+      );
       expect(state.ticketPrice.toString()).to.equal(QP_TICKET_PRICE.toString());
       expect(state.pickCount).to.equal(5);
       expect(state.numberRange).to.equal(35);
@@ -391,7 +401,8 @@ describe("quickpick", () => {
           .initialize({ firstDrawTimestamp: null })
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
+            mainLotteryProgram: mainProgramId,
+            mainLotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             usdcMint,
             prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -416,7 +427,8 @@ describe("quickpick", () => {
           .initialize({ firstDrawTimestamp: null })
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
+            mainLotteryProgram: mainProgramId,
+            mainLotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             usdcMint,
             prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -480,7 +492,6 @@ describe("quickpick", () => {
           .fundSeed()
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             authorityUsdc: unAuthUsdc,
             prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -499,7 +510,6 @@ describe("quickpick", () => {
         .fundSeed()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
           authorityUsdc: authorityUsdc,
           prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -527,7 +537,6 @@ describe("quickpick", () => {
           .fundSeed()
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             authorityUsdc: authorityUsdc,
             prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -553,7 +562,6 @@ describe("quickpick", () => {
         .pause("QP maintenance")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -570,7 +578,6 @@ describe("quickpick", () => {
           .pause("hack")
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .signers([unauthorizedUser])
@@ -586,7 +593,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -603,7 +609,6 @@ describe("quickpick", () => {
         .pause("test")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -613,7 +618,6 @@ describe("quickpick", () => {
           .unpause()
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .signers([unauthorizedUser])
@@ -628,7 +632,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1000,7 +1003,6 @@ describe("quickpick", () => {
         .pause("config")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1018,7 +1020,6 @@ describe("quickpick", () => {
         })
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1041,7 +1042,6 @@ describe("quickpick", () => {
         })
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1050,7 +1050,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1070,7 +1069,6 @@ describe("quickpick", () => {
           })
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .signers([unauthorizedUser])
@@ -1103,7 +1101,6 @@ describe("quickpick", () => {
           .withdrawHouseFees(new BN(balance))
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             houseFeeUsdc: qpPDAs.houseFeeUsdc,
             destinationUsdc,
@@ -1134,7 +1131,6 @@ describe("quickpick", () => {
             .withdrawHouseFees(new BN(1))
             .accountsPartial({
               authority: authority.publicKey,
-              lotteryState: mainPDAs.lotteryState,
               quickPickState: qpPDAs.quickPickState,
               houseFeeUsdc: qpPDAs.houseFeeUsdc,
               destinationUsdc,
@@ -1157,7 +1153,6 @@ describe("quickpick", () => {
           .withdrawHouseFees(new BN(1))
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             houseFeeUsdc: qpPDAs.houseFeeUsdc,
             destinationUsdc,
@@ -1187,7 +1182,6 @@ describe("quickpick", () => {
         .addReserveFunds(addAmount)
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
           authorityUsdc,
           prizePoolUsdc: qpPDAs.prizePoolUsdc,
@@ -1220,7 +1214,6 @@ describe("quickpick", () => {
           .cancelDraw("Testing")
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .rpc();
@@ -1242,7 +1235,6 @@ describe("quickpick", () => {
           .forceFinalizeDraw("Testing force finalize")
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             drawResult: drawResultPda,
           })
@@ -1259,7 +1251,6 @@ describe("quickpick", () => {
           .cancelDraw("Unauthorized")
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .signers([unauthorizedUser])
@@ -1290,7 +1281,6 @@ describe("quickpick", () => {
           )
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             sourceUsdc: qpPDAs.prizePoolUsdc,
             destinationUsdc,
@@ -1309,7 +1299,6 @@ describe("quickpick", () => {
         .pause("Emergency test")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1335,7 +1324,6 @@ describe("quickpick", () => {
           )
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             sourceUsdc: qpPDAs.prizePoolUsdc,
             destinationUsdc: qpPDAs.insurancePoolUsdc,
@@ -1363,7 +1351,6 @@ describe("quickpick", () => {
             )
             .accountsPartial({
               authority: authority.publicKey,
-              lotteryState: mainPDAs.lotteryState,
               quickPickState: qpPDAs.quickPickState,
               sourceUsdc: qpPDAs.prizePoolUsdc,
               destinationUsdc: qpPDAs.insurancePoolUsdc,
@@ -1385,7 +1372,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1396,7 +1382,6 @@ describe("quickpick", () => {
         .pause("Auth test")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1406,7 +1391,6 @@ describe("quickpick", () => {
           .emergencyFundTransfer({ reserve: {} }, new BN(1), "Unauthorized")
           .accountsPartial({
             authority: unauthorizedUser.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             sourceUsdc: qpPDAs.prizePoolUsdc,
             destinationUsdc,
@@ -1424,7 +1408,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1444,7 +1427,6 @@ describe("quickpick", () => {
           .commitRandomness()
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             randomnessAccountData: fakeRandomness.publicKey,
           })
@@ -1472,7 +1454,6 @@ describe("quickpick", () => {
           .executeDraw()
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             drawResult: drawResultPda,
             randomnessAccountData: fakeRandomness.publicKey,
@@ -1504,7 +1485,6 @@ describe("quickpick", () => {
           })
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             drawResult: drawResultPda,
           })
@@ -1527,7 +1507,6 @@ describe("quickpick", () => {
             .pause("hack")
             .accountsPartial({
               authority: unauthorizedUser.publicKey,
-              lotteryState: mainPDAs.lotteryState,
               quickPickState: qpPDAs.quickPickState,
             })
             .signers([unauthorizedUser])
@@ -1537,7 +1516,6 @@ describe("quickpick", () => {
             .withdrawHouseFees(new BN(1))
             .accountsPartial({
               authority: unauthorizedUser.publicKey,
-              lotteryState: mainPDAs.lotteryState,
               quickPickState: qpPDAs.quickPickState,
               houseFeeUsdc: qpPDAs.houseFeeUsdc,
               destinationUsdc,
@@ -1550,7 +1528,6 @@ describe("quickpick", () => {
             .cancelDraw("hack")
             .accountsPartial({
               authority: unauthorizedUser.publicKey,
-              lotteryState: mainPDAs.lotteryState,
               quickPickState: qpPDAs.quickPickState,
             })
             .signers([unauthorizedUser])
@@ -1784,7 +1761,6 @@ describe("quickpick", () => {
         .pause("config test")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1802,7 +1778,6 @@ describe("quickpick", () => {
           })
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .rpc();
@@ -1816,7 +1791,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1827,7 +1801,6 @@ describe("quickpick", () => {
         .pause("config test 2")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1845,7 +1818,6 @@ describe("quickpick", () => {
           })
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
           })
           .rpc();
@@ -1859,7 +1831,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -1989,7 +1960,6 @@ describe("quickpick", () => {
         .pause("emergency test")
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();
@@ -2003,7 +1973,6 @@ describe("quickpick", () => {
           )
           .accountsPartial({
             authority: authority.publicKey,
-            lotteryState: mainPDAs.lotteryState,
             quickPickState: qpPDAs.quickPickState,
             sourceUsdc: qpPDAs.prizePoolUsdc,
             tokenProgram: TOKEN_PROGRAM_ID,
@@ -2019,7 +1988,6 @@ describe("quickpick", () => {
         .unpause()
         .accountsPartial({
           authority: authority.publicKey,
-          lotteryState: mainPDAs.lotteryState,
           quickPickState: qpPDAs.quickPickState,
         })
         .rpc();

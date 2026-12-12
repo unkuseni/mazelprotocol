@@ -3,7 +3,16 @@
 //! This module contains all constants specific to the Quick Pick Express lottery,
 //! a high-frequency 5/35 matrix lottery running every 4 hours.
 
+use anchor_lang::prelude::{pubkey, Pubkey};
+
 use crate::errors::QuickPickError;
+
+/// Main lottery program ID. This MUST match the `mazelprotocol` entry in
+/// `Anchor.toml` (and its `declare_id!`). Quick Pick uses it as the only
+/// trust anchor when reading the main lottery state at initialization; without
+/// a hardcoded ID, an attacker could deploy a look-alike program and
+/// front-run QP initialization with their own authority.
+pub const MAIN_LOTTERY_PROGRAM_ID: Pubkey = pubkey!("7WyaHk2u8AgonsryMpnvbtp42CfLJFPQpyY5p9ys6FiF");
 
 // ============================================================================
 // PDA SEEDS

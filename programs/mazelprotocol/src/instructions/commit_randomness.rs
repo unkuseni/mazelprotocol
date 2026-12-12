@@ -32,7 +32,8 @@ pub struct CommitRandomness<'info> {
         mut,
         seeds = [LOTTERY_SEED],
         bump = lottery_state.bump,
-        constraint = lottery_state.authority == authority.key() @ LottoError::Unauthorized,
+        constraint = lottery_state.authority == authority.key()
+            || lottery_state.keeper == authority.key() @ LottoError::Unauthorized,
         constraint = !lottery_state.is_paused @ LottoError::Paused,
         constraint = lottery_state.is_funded @ LottoError::LotteryNotInitialized
     )]
@@ -56,10 +57,24 @@ pub struct CommitRandomness<'info> {
 impl<'info> CommitRandomness<'info> {
     /// Validate the randomness account data and return seed_slot
     pub fn get_randomness_seed_slot(&self, current_slot: u64) -> Result<u64> {
+        // SECURITY (P0): reject look-alike accounts. The account must be owned
+        // by Switchboard On-Demand, not merely parse as RandomnessAccountData.
+        require!(
+            is_switchboard_on_demand_program(self.randomness_account_data.owner),
+            LottoError::InvalidRandomnessAccount
+        );
+
         // Parse the randomness account data
         let randomness_data =
             RandomnessAccountData::parse(self.randomness_account_data.data.borrow())
                 .map_err(|_| LottoError::RandomnessParseError)?;
+
+        // SECURITY (P0): the account must belong to the queue stored in the
+        // lottery state (the queue is immutable after initialization).
+        require!(
+            randomness_data.queue == self.lottery_state.switchboard_queue,
+            LottoError::InvalidRandomnessAccount
+        );
 
         let seed_slot = randomness_data.seed_slot;
 
@@ -67,11 +82,10 @@ impl<'info> CommitRandomness<'info> {
         // Allow up to 10 slots of slack for transaction propagation
         require!(seed_slot >= current_slot.saturating_sub(10), LottoError::RandomnessExpired);
 
-        // SECURITY: Verify randomness has NOT been revealed yet
-        // If get_value succeeds, the randomness is already revealed - this is bad!
-        if randomness_data.get_value(current_slot).is_ok() {
-            return Err(LottoError::RandomnessAlreadyRevealed.into());
-        }
+        // SECURITY: Verify randomness has NOT been revealed yet. `reveal_slot`
+        // is zero until the oracle writes the value; this is more reliable than
+        // `get_value`, which only succeeds in the exact reveal slot.
+        require!(randomness_data.reveal_slot == 0, LottoError::RandomnessAlreadyRevealed);
 
         Ok(seed_slot)
     }

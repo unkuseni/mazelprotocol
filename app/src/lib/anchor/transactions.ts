@@ -896,7 +896,10 @@ export async function buildInitUserStatsInstruction(
 	const instruction = await program.methods
 		.initUserStats()
 		.accounts({
-			player: provider.wallet.publicKey,
+			// The on-chain InitUserStats account is named `user` (the signer
+			// that pays for the account); passing `player` made Anchor reject
+			// every first-time onboarding attempt.
+			user: provider.wallet.publicKey,
 			userStats,
 			systemProgram: SystemProgram.programId,
 		})

@@ -713,6 +713,10 @@ pub enum LottoError {
     /// Cant withdraw all shares — pool would have zero liquidity with pending seed obligations
     #[msg("Cannot withdraw all shares while the pool may be needed for jackpot seeding.")]
     LpCannotDrainPool,
+
+    /// A prize claim would exceed the amount committed for this draw
+    #[msg("Prize claim exceeds the committed prize liability for this draw.")]
+    PrizeLiabilityExceeded,
 }
 
 impl From<LottoError> for ProgramError {

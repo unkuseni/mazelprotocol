@@ -16,6 +16,7 @@ use solana_signature::Signature;
 use solana_signer::Signer;
 use solana_system_interface::program as system_program;
 use solana_transaction::Transaction;
+use switchboard_on_demand::accounts::RandomnessAccountData;
 
 pub struct ExecuteResult {
     pub signature: Signature,
@@ -32,12 +33,38 @@ pub fn deser_checked<T: AccountDeserialize>(data: &[u8]) -> Result<T> {
         .map_err(|e| BotError::Draw(format!("deserialize account data: {e}")))
 }
 
+/// Wait until the Switchboard oracle has actually revealed the value.
+///
+/// The on-chain program requires `reveal_slot != 0` and accepts the reveal
+/// for a short window (10 slots). A fixed commit→execute sleep frequently
+/// lands before the oracle writes the value, failing the draw. This polls the
+/// randomness account (up to 10 seconds) before submitting the execute tx.
+async fn wait_for_reveal(rpc: &RpcClient, randomness_account: &Pubkey) -> Result<()> {
+    for _ in 0..20 {
+        if let Ok(account) = rpc.get_account(randomness_account) {
+            let size = std::mem::size_of::<RandomnessAccountData>();
+            if account.data.len() >= 8 + size {
+                let rd = bytemuck::pod_read_unaligned::<RandomnessAccountData>(
+                    &account.data[8..8 + size],
+                );
+                if rd.reveal_slot != 0 {
+                    return Ok(());
+                }
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    Err(BotError::Draw("Switchboard randomness was not revealed within 10s".into()))
+}
+
 pub async fn execute_main_draw(
     rpc: &RpcClient,
     config: &BotConfig,
     draw_id: u64,
     randomness_account: &Pubkey,
 ) -> Result<ExecuteResult> {
+    wait_for_reveal(rpc, randomness_account).await?;
+
     let (lottery_state, _) = config.main_lottery_state_pda();
     let (draw_result, _) = config.main_draw_result_pda(draw_id);
 
@@ -88,13 +115,13 @@ pub async fn execute_qp_draw(
     draw_id: u64,
     randomness_account: &Pubkey,
 ) -> Result<ExecuteResult> {
+    wait_for_reveal(rpc, randomness_account).await?;
+
     let (qp_state, _) = config.qp_state_pda();
-    let (lottery_state, _) = config.main_lottery_state_pda();
     let (draw_result, _) = config.qp_draw_result_pda(draw_id);
 
     let accounts = vec![
         meta(config.authority.pubkey(), true, false),
-        meta(lottery_state, false, false),
         meta(qp_state, false, true),
         meta(draw_result, false, true),
         meta(*randomness_account, false, false),

@@ -106,7 +106,6 @@ pub async fn finalize_qp_draw(
     nonce: u64,
 ) -> Result<FinalizeResult> {
     let (qp_state, _) = config.qp_state_pda();
-    let (lottery_state, _) = config.main_lottery_state_pda();
     let (draw_result, _) = config.qp_draw_result_pda(draw_id);
 
     let mut data = discriminator("finalize_draw").to_vec();
@@ -120,7 +119,6 @@ pub async fn finalize_qp_draw(
         program_id: config.qp_program_id,
         accounts: vec![
             meta(config.authority.pubkey(), true, true),
-            meta(lottery_state, false, false),
             meta(qp_state, false, true),
             meta(draw_result, false, true),
         ],

@@ -8,6 +8,7 @@ import { useCallback, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useLotteryQueryClient } from "@/lib/anchor/hooks";
 import { useAnchorProvider } from "@/lib/anchor/provider";
+import { ensureUsdcTokenAccount } from "@/lib/anchor/transactions";
 import {
 	claimLpRewards,
 	depositLp,
@@ -38,6 +39,12 @@ export default function LpPool() {
 				const provider = connectedProvider;
 				if (!provider) throw new Error("Wallet not connected");
 
+				// All LP instructions operate on the user's USDC associated token
+				// account, not the wallet pubkey. Create it on first use.
+				const usdcAta = await ensureUsdcTokenAccount(
+					provider,
+					provider.wallet.publicKey,
+				);
 				let sig: string;
 				if (action === "deposit") {
 					const amount = parseFloat(depositAmount);
@@ -46,17 +53,17 @@ export default function LpPool() {
 					sig = await depositLp(
 						provider,
 						Math.floor(amount * USDC_DECIMALS),
-						provider.wallet.publicKey,
+						usdcAta,
 					);
 					setDepositAmount("");
 				} else if (action === "withdraw") {
 					const shares = parseInt(withdrawShares, 10);
 					if (!shares || shares <= 0)
 						throw new Error("Enter a valid number of shares");
-					sig = await withdrawLp(provider, shares, provider.wallet.publicKey);
+					sig = await withdrawLp(provider, shares, usdcAta);
 					setWithdrawShares("");
 				} else {
-					sig = await claimLpRewards(provider, provider.wallet.publicKey);
+					sig = await claimLpRewards(provider, usdcAta);
 				}
 				setSuccess(`Done! TX: ${sig.slice(0, 8)}…`);
 				invalidateAll();

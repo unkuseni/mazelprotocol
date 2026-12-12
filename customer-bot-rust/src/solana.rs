@@ -33,8 +33,12 @@ pub struct LotteryState {
     // Anchor account discriminator (8 bytes)
     _discriminator: [u8; 8],
     _authority: Pubkey,
-    // pending_authority: Option<Pubkey> = 1-byte tag + 32-byte pubkey
-    _pending_authority: [u8; 33],
+    // pending_authority: Option<Pubkey> is 1 byte when None and 33 bytes when
+    // Some, so it MUST be deserialized as an Option, not a fixed [u8; 33].
+    // The previous fixed-size field shifted every following field by 32 bytes
+    // while no authority transfer was pending, making every displayed value
+    // (draw id, jackpot, next draw time) garbage.
+    _pending_authority: Option<Pubkey>,
     _switchboard_queue: Pubkey,
     _current_randomness_account: Pubkey,
     pub current_draw_id: u64,
@@ -69,6 +73,10 @@ pub struct LotteryState {
     _emergency_transfer_window_start: i64,
     _max_rolldown_tickets: u64,
     _sale_target_tickets: u64,
+    // Role separation fields appended to the on-chain state.
+    _keeper: Pubkey,
+    _treasury: Pubkey,
+    _guardian: Pubkey,
 }
 
 #[derive(AnchorDeserialize, Debug, Clone)]
@@ -94,6 +102,10 @@ pub struct DrawResult {
     _is_explicitly_finalized: bool,
     _total_committed: u64,
     _total_reclaimed: u64,
+    _total_paid: u64,
+    _streak_bonus_pool: u64,
+    _total_streak_bonus_paid: u64,
+    _challenged: bool,
     _bump: u8,
 }
 

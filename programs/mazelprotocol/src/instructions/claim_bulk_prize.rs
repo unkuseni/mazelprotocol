@@ -276,6 +276,13 @@ pub fn handler(ctx: Context<ClaimBulkPrize>, params: ClaimBulkPrizeParams) -> Re
         }
         let total_payout = prize_amount.saturating_add(streak_bonus_amount);
 
+        // SECURITY (P0): never pay more than the liability committed for this
+        // draw at finalization.
+        require!(
+            total_payout <= ctx.accounts.draw_result.get_remaining_committed(),
+            LottoError::PrizeLiabilityExceeded
+        );
+
         // Verify prize pool solvency before transfer
         require!(prize_pool_balance >= total_payout, LottoError::InsufficientPrizePool);
 
@@ -301,6 +308,9 @@ pub fn handler(ctx: Context<ClaimBulkPrize>, params: ClaimBulkPrizeParams) -> Re
         let lottery_state = &mut ctx.accounts.lottery_state;
         lottery_state.total_prizes_paid =
             lottery_state.total_prizes_paid.saturating_add(actual_transfer_amount);
+
+        let draw_result = &mut ctx.accounts.draw_result;
+        draw_result.total_paid = draw_result.total_paid.saturating_add(actual_transfer_amount);
     }
 
     // Track the streak bonus paid against the pre-funded pool (L-7). This is
@@ -524,6 +534,10 @@ pub fn handler_claim_all(ctx: Context<ClaimAllBulkPrizes>) -> Result<()> {
     // Track a running remainder so bonuses never exceed the pre-funded pool.
     let streak_bonus_bps = ctx.accounts.user_stats.get_streak_bonus_bps();
     let mut remaining_bonus = ctx.accounts.draw_result.get_remaining_streak_bonus();
+    // SECURITY (P0): running cap on the USDC that can still be paid for THIS
+    // draw. Every accepted ticket reduces it; skipped tickets remain unclaimed
+    // and can be retried later.
+    let mut remaining_committed = ctx.accounts.draw_result.get_remaining_committed();
 
     // Process all unclaimed tickets
     for ticket_index in 0..ticket_count {
@@ -561,12 +575,22 @@ pub fn handler_claim_all(ctx: Context<ClaimAllBulkPrizes>) -> Result<()> {
             tickets_claimed += 1;
             processed[ticket_index] = true;
         } else if prize_amount > 0 {
-            // Verify prize pool solvency (base + streak bonus)
+            // Verify prize pool solvency (base + streak bonus) and the
+            // per-draw committed liability cap.
             let total_payout = prize_amount.saturating_add(streak_bonus);
-            if prize_pool_balance >= total_payout {
+            if total_payout > remaining_committed {
+                skipped_insufficient_funds += 1;
+                msg!(
+                    "  Ticket #{} skipped: prize {} exceeds remaining committed liability {}",
+                    ticket_index,
+                    total_payout,
+                    remaining_committed
+                );
+            } else if prize_pool_balance >= total_payout {
                 total_prize_amount += total_payout;
                 total_streak_bonus_amount += streak_bonus;
                 remaining_bonus = remaining_bonus.saturating_sub(streak_bonus);
+                remaining_committed = remaining_committed.saturating_sub(total_payout);
                 prize_pool_balance -= total_payout;
                 tickets_claimed += 1;
                 processed[ticket_index] = true;
@@ -611,6 +635,9 @@ pub fn handler_claim_all(ctx: Context<ClaimAllBulkPrizes>) -> Result<()> {
         let lottery_state = &mut ctx.accounts.lottery_state;
         lottery_state.total_prizes_paid =
             lottery_state.total_prizes_paid.saturating_add(total_prize_amount);
+
+        let draw_result = &mut ctx.accounts.draw_result;
+        draw_result.total_paid = draw_result.total_paid.saturating_add(total_prize_amount);
     }
 
     // Track the streak bonus paid against the pre-funded pool (L-7). This is

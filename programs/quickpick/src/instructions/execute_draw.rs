@@ -19,29 +19,20 @@ use switchboard_on_demand::accounts::RandomnessAccountData;
 use crate::constants::*;
 use crate::errors::QuickPickError;
 use crate::events::{QuickPickDrawExecuted, QuickPickRolldownExecuted};
-use crate::state::{LotteryState, QuickPickDrawResult, QuickPickState};
+use crate::state::{QuickPickDrawResult, QuickPickState};
 
 /// Accounts required for executing the Quick Pick draw
 #[derive(Accounts)]
 pub struct ExecuteQuickPickDraw<'info> {
-    /// The authority (must be lottery authority)
-    #[account(
-        constraint = authority.key() == lottery_state.authority @ QuickPickError::Unauthorized
-    )]
+    /// The authority (must be the Quick Pick authority)
     pub authority: Signer<'info>,
-
-    /// The main lottery state (to verify authority)
-    #[account(
-        seeds = [LOTTERY_SEED],
-        bump = lottery_state.bump
-    )]
-    pub lottery_state: Account<'info, LotteryState>,
 
     /// The Quick Pick state account
     #[account(
         mut,
         seeds = [QUICK_PICK_SEED],
         bump = quick_pick_state.bump,
+        has_one = authority @ QuickPickError::Unauthorized,
         constraint = !quick_pick_state.is_paused @ QuickPickError::Paused,
         constraint = quick_pick_state.is_draw_in_progress @ QuickPickError::DrawNotInProgress,
         constraint = quick_pick_state.current_randomness_account == randomness_account_data.key() @ QuickPickError::InvalidRandomnessProof
@@ -73,10 +64,25 @@ pub struct ExecuteQuickPickDraw<'info> {
 impl<'info> ExecuteQuickPickDraw<'info> {
     /// Parse and validate the randomness account, returning the revealed value
     pub fn get_revealed_randomness(&self, current_slot: u64, commit_slot: u64) -> Result<[u8; 32]> {
+        // SECURITY (P0): require a genuine Switchboard account and the queue
+        // configured by the main lottery.
+        require!(
+            *self.randomness_account_data.owner
+                == switchboard_on_demand::program_id::ON_DEMAND_MAINNET_PID
+                || *self.randomness_account_data.owner
+                    == switchboard_on_demand::program_id::ON_DEMAND_DEVNET_PID,
+            QuickPickError::InvalidRandomnessProof
+        );
+
         // Parse the randomness account data
         let randomness_data =
             RandomnessAccountData::parse(self.randomness_account_data.data.borrow())
                 .map_err(|_| QuickPickError::RandomnessParseError)?;
+
+        require!(
+            randomness_data.queue == self.quick_pick_state.switchboard_queue,
+            QuickPickError::InvalidRandomnessProof
+        );
 
         // SECURITY: Verify the randomness is the exact account we committed to.
         // The seed_slot of a Switchboard randomness account is immutable, so
@@ -84,25 +90,23 @@ impl<'info> ExecuteQuickPickDraw<'info> {
         // seed_slot in `commit_slot`).
         require!(randomness_data.seed_slot == commit_slot, QuickPickError::RandomnessNotFresh);
 
-        // SECURITY: Verify the seed_slot is recent
-        // The reveal should happen shortly after commit
-        // FIXED: Tightened from 50 to 10 slots (~4 seconds) to minimize MEV window.
-        // The previous 50-slot (~20s) window gave validators and MEV actors
-        // too much time to observe randomness before the reveal transaction.
-        // 10 slots is sufficient for normal transaction propagation while
-        // dramatically reducing the observation window for attackers.
+        // SECURITY: require that the oracle actually revealed the value.
+        // `reveal_slot` is zero until the oracle writes it. We do not use
+        // `get_value(current_slot)` because that helper only succeeds in the
+        // exact reveal slot, causing execute to fail if it lands one slot late.
+        require!(randomness_data.reveal_slot != 0, QuickPickError::RandomnessNotResolved);
         require!(
-            randomness_data.seed_slot >= current_slot.saturating_sub(10),
+            current_slot >= randomness_data.reveal_slot,
+            QuickPickError::RandomnessNotResolved
+        );
+
+        // Keep a tight post-reveal window (~10 slots / ~4 seconds).
+        require!(
+            current_slot <= randomness_data.reveal_slot.saturating_add(10),
             QuickPickError::RandomnessExpired
         );
-        require!(current_slot > randomness_data.seed_slot, QuickPickError::RandomnessNotFresh);
 
-        // Get the revealed random value
-        let revealed_value = randomness_data
-            .get_value(current_slot)
-            .map_err(|_| QuickPickError::RandomnessNotResolved)?;
-
-        Ok(revealed_value)
+        Ok(randomness_data.value)
     }
 }
 

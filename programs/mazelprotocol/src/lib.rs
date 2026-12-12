@@ -166,6 +166,29 @@ pub mod mazelprotocol {
         instructions::admin::handler_unpause(ctx)
     }
 
+    /// Set the keeper, treasury, and guardian roles
+    ///
+    /// Role separation limits the blast radius of a compromised hot key:
+    /// - keeper: commit/execute draws only
+    /// - treasury: withdraw house fees only
+    /// - guardian: pause only
+    ///
+    /// Only the authority can call this. Roles default to the authority.
+    ///
+    /// # Arguments
+    /// * `ctx` - SetRoles accounts context
+    /// * `keeper` - Hot key allowed to commit/execute draws
+    /// * `treasury` - Key allowed to withdraw house fees
+    /// * `guardian` - Key allowed to pause
+    pub fn set_roles(
+        ctx: Context<SetRoles>,
+        keeper: Pubkey,
+        treasury: Pubkey,
+        guardian: Pubkey,
+    ) -> Result<()> {
+        instructions::admin::handler_set_roles(ctx, keeper, treasury, guardian)
+    }
+
     /// Update lottery configuration (legacy immediate mode)
     ///
     /// Updates various configuration parameters immediately.

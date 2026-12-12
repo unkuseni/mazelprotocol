@@ -32,7 +32,8 @@ pub struct ExecuteDraw<'info> {
     /// Without this, anyone could call execute_draw once randomness was committed,
     /// enabling MEV actors to observe randomness and frontrun the reveal.
     #[account(
-        constraint = authority.key() == lottery_state.authority @ LottoError::Unauthorized
+        constraint = authority.key() == lottery_state.authority
+            || authority.key() == lottery_state.keeper @ LottoError::Unauthorized
     )]
     pub authority: Signer<'info>,
 
@@ -74,35 +75,48 @@ pub struct ExecuteDraw<'info> {
 impl<'info> ExecuteDraw<'info> {
     /// Parse and validate the randomness account, returning the revealed value
     pub fn get_revealed_randomness(&self, current_slot: u64, commit_slot: u64) -> Result<[u8; 32]> {
+        // SECURITY (P0): the account must actually be owned by Switchboard
+        // On-Demand. Parsing alone is not enough: a malicious authority could
+        // pass an account owned by its own program with attacker-chosen bytes.
+        require!(
+            is_switchboard_on_demand_program(self.randomness_account_data.owner),
+            LottoError::InvalidRandomnessAccount
+        );
+
         // Parse the randomness account data
         let randomness_data =
             RandomnessAccountData::parse(self.randomness_account_data.data.borrow())
                 .map_err(|_| LottoError::RandomnessParseError)?;
 
+        // SECURITY (P0): the randomness must belong to the queue configured in
+        // the lottery state. This prevents an authority from committing a real
+        // Switchboard account from a different/untrusted queue.
+        require!(
+            randomness_data.queue == self.lottery_state.switchboard_queue,
+            LottoError::InvalidRandomnessAccount
+        );
+
         // SECURITY: Verify the seed_slot matches our commit_slot
         // This ensures we're using the randomness we committed to
         require!(randomness_data.seed_slot == commit_slot, LottoError::RandomnessNotFresh);
 
-        // SECURITY: Verify randomness was committed in a recent slot
-        // The reveal should happen shortly after commit
-        // FIXED: Tightened from 50 to 10 slots (~4 seconds) to minimize MEV window.
-        // The previous 50-slot (~20s) window gave validators and MEV actors
-        // too much time to observe randomness before the reveal transaction.
-        // 10 slots is sufficient for normal transaction propagation while
-        // dramatically reducing the observation window for attackers.
-        // Also enforces minimum delay of 1 slot to ensure commit is settled.
+        // SECURITY: require that the oracle actually revealed the value.
+        // `reveal_slot` is zero until the oracle writes the value. We
+        // intentionally do not use `get_value(current_slot)` here because
+        // that helper only succeeds in the exact reveal slot, making the
+        // draw fail if the execute transaction lands one slot late.
+        require!(randomness_data.reveal_slot != 0, LottoError::RandomnessNotResolved);
+        require!(current_slot >= randomness_data.reveal_slot, LottoError::RandomnessNotResolved);
+
+        // Keep the post-reveal window tight (~10 slots / ~4 seconds) to limit
+        // the time an observer has to act on the revealed numbers. Sales are
+        // already closed while a draw is in progress.
         require!(
-            randomness_data.seed_slot >= current_slot.saturating_sub(10),
+            current_slot <= randomness_data.reveal_slot.saturating_add(10),
             LottoError::RandomnessExpired
         );
-        require!(current_slot > randomness_data.seed_slot, LottoError::RandomnessNotFresh);
 
-        // Get the revealed random value
-        let revealed_value = randomness_data
-            .get_value(current_slot)
-            .map_err(|_| LottoError::RandomnessNotResolved)?;
-
-        Ok(revealed_value)
+        Ok(randomness_data.value)
     }
 }
 
@@ -469,6 +483,7 @@ pub fn handler(ctx: Context<ExecuteDraw>) -> Result<()> {
     // total_reclaimed will be incremented by reclaim_expired_prizes.
     draw_result.total_committed = 0;
     draw_result.total_reclaimed = 0;
+    draw_result.total_paid = 0;
 
     // Store hash of randomness for additional verification
     use sha2::{Digest, Sha256};

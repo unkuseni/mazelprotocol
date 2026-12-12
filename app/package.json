@@ -12,7 +12,10 @@
     "db:create": "npx wrangler d1 create mazel-chat",
     "db:migrate": "npx wrangler d1 execute mazel-chat --file=./db/schema.sql",
     "db:seed": "npx wrangler d1 execute mazel-chat --file=./db/seed.sql",
-    "db:setup": "pnpm run db:migrate && pnpm run db:seed"
+    "db:setup": "pnpm run db:migrate && pnpm run db:seed",
+    "db:migrate:remote": "npx wrangler d1 execute mazel-chat --remote --file=./db/schema.sql",
+    "db:seed:remote": "npx wrangler d1 execute mazel-chat --remote --file=./db/seed.sql",
+    "db:setup:remote": "pnpm run db:migrate:remote && pnpm run db:seed:remote"
   },
   "dependencies": {
     "@biomejs/biome": "^2.3.14",

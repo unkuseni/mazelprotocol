@@ -243,6 +243,15 @@ pub fn handler(ctx: Context<ClaimPrize>) -> Result<()> {
         }
         let total_payout = prize_amount.saturating_add(streak_bonus_amount);
 
+        // SECURITY (P0): cap the payout at the liability booked for THIS draw
+        // at finalization. Without this, an under-reported winner count makes
+        // every real winner claim the inflated per-winner amount, draining
+        // funds that belong to other draws or to the re-seeded jackpot.
+        require!(
+            total_payout <= ctx.accounts.draw_result.get_remaining_committed(),
+            LottoError::PrizeLiabilityExceeded
+        );
+
         // FIXED: Detailed solvency check with error reporting
         if prize_pool_balance < total_payout {
             msg!("Prize pool insufficient for prize payment!");
@@ -277,6 +286,10 @@ pub fn handler(ctx: Context<ClaimPrize>) -> Result<()> {
         let lottery_state = &mut ctx.accounts.lottery_state;
         lottery_state.total_prizes_paid =
             lottery_state.total_prizes_paid.saturating_add(actual_transfer_amount);
+
+        // Record the payout against this draw's committed liability.
+        let draw_result = &mut ctx.accounts.draw_result;
+        draw_result.total_paid = draw_result.total_paid.saturating_add(actual_transfer_amount);
     }
 
     // Track the streak bonus paid against the pre-funded pool (L-7). This is
